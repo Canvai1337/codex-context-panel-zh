@@ -1,6 +1,12 @@
 (() => {
-  const KEY='__BOSS_CONTEXT_PANEL__',ID='boss-context-panel',VERSION='1.7.1',STORE='boss-context-panel-ui-v2';
-  const modelNames=new Map([['gpt-6.2-sol','GPT-6.2 Sol'],['gpt-6.2-astra','GPT-6.2 Astra']]);
+  const KEY='__BOSS_CONTEXT_PANEL__',ID='boss-context-panel',VERSION='1.8.0',STORE='boss-context-panel-ui-v2';
+  function modelName(id){
+    if(!id)return '模型未记录';
+    const match=/^gpt-(\d+(?:\.\d+)?)-(sol|astra|terra|luna)$/i.exec(id);
+    if(!match)return id;
+    const family=match[2].toLowerCase();
+    return `GPT-${match[1]} ${family[0].toUpperCase()}${family.slice(1)}`;
+  }
   if(window[KEY]?.version===VERSION)return;
   window[KEY]?.dispose();
   const UUID=/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
@@ -115,7 +121,29 @@
   function quotaRemaining(q){const value=quotaPercent(q);if(value==null)return '—';return q.resetsAt&&q.resetsAt*1000<=Date.now()?'待刷新':pc(value);}
   function quotaTone(q){const value=quotaPercent(q);if(value==null||(q.resetsAt&&q.resetsAt*1000<=Date.now()))return 'unknown';return value<=20?'low':value<=50?'medium':'high';}
   function updateQuota(n,q){n.textContent=quotaRemaining(q);n.dataset.tone=quotaTone(q);}
-  function globalSummary(d){updateQuota(el('.quota-pill'),d.quota?.fiveHour);el('.token-usage').textContent='已用 '+compact(d.used)+' / '+compact(d.window)+' · 剩余 '+compact(d.remaining);el('.token-usage').title='当前窗口已用 '+exact(d.used)+' Token / 总容量 '+exact(d.window)+' Token · 剩余 '+exact(d.remaining)+' Token';for(const n of root.querySelectorAll('.quota-number'))updateQuota(n,d.quota?.[n.dataset.period]);for(const n of root.querySelectorAll('.quota-reset'))n.textContent=d.quota?.status==='ready'?resetTime(d.quota[n.dataset.period]?.resetsAt,true):'官方额度数据暂不可用';}
+  function quotaPeriods(quota){
+    const periods=[['5小时','fiveHour'],['周额度','weekly']];
+    const available=periods.filter(([,key])=>quotaPercent(quota?.[key])!==null);
+    return available.length?available:periods;
+  }
+  function quotaReset(quota,key){
+    if(quotaPercent(quota?.[key])===null)return '官方额度数据暂不可用';
+    return resetTime(quota[key].resetsAt,true);
+  }
+  function globalSummary(d){
+    const [label,key]=quotaPeriods(d.quota)[0];
+    const value=d.quota?.[key];
+    el('.quick span').textContent=label+'剩余';
+    updateQuota(el('.quota-pill'),value);
+    el('.token-usage').textContent='已用 '+compact(d.used)+' / '+compact(d.window)+' · 剩余 '+compact(d.remaining);
+    el('.token-usage').title='当前窗口已用 '+exact(d.used)+' Token / 总容量 '+exact(d.window)+' Token · 剩余 '+exact(d.remaining)+' Token';
+    for(const n of root.querySelectorAll('.quota-number'))updateQuota(n,d.quota?.[n.dataset.period]);
+    for(const n of root.querySelectorAll('.quota-reset'))n.textContent=quotaReset(d.quota,n.dataset.period);
+    const toggle=el('.toggle');
+    if(offline){toggle.title='本机连接已断开，保留上次记录';return;}
+    toggle.title=`上下文已用 ${pc(d.percent)} · 当前窗口已用 ${exact(d.used)} Token · ${label}剩余 ${quotaRemaining(value)}`;
+    if(d.compaction?.remaining!=null)toggle.title+=` · 距自动压缩参考线约 ${exact(d.compaction.remaining)} Token${compactionTone(d)==='red'?'，建议先让 AI 总结':''}`;
+  }
   function node(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
   function row(r,window){const n=node('div','row');const dot=node('span','dot');dot.style.background=r.color;n.append(dot,node('span','row-label',r.label));if(!r.observable||r.tokens==null)n.append(node('span','unknown','未记录'));else{const num=node('span','num',fmt(r.tokens));num.title='约 '+exact(r.tokens)+' Token';n.append(num,node('span','pct',pc(window?r.tokens/window*100:null)));}return n;}
   function metric(label,value,unit='Token'){const tile=node('div','metric');const number=node('div','metric-value',typeof value==='string'?value:exact(value));number.append(node('span','unit',unit));tile.append(node('div','metric-name',label),number);return tile;}
@@ -124,7 +152,18 @@
     if(showWindow){const totals=node('div','totals');totals.append(metric('窗口已用总量',d.used),metric('窗口总容量',d.window),metric('剩余容量',d.remaining));main.append(totals);}
     const period=node('div','period-totals');period.append(metric('今日累计 Token · 本机',activity.todayTokens),metric('本周累计 Token · 本机',activity.weekTokens));main.append(period);
     const quotas=node('aside','quota-details');quotas.setAttribute('aria-label','账户额度剩余');
-    for(const [label,key]of [['5小时额度','fiveHour'],['周额度','weekly']]){const value=quota[key],n=node('div','quota-detail'),heading=node('div','quota-heading'),number=node('span','quota-number');number.dataset.period=key;updateQuota(number,value);heading.append(node('span','quota-label',label+' · 剩余 '),number);const reset=node('div','quota-reset',quota.status==='ready'?resetTime(value?.resetsAt,true):'官方额度数据暂不可用');reset.dataset.period=key;n.append(heading,reset);quotas.append(n);}
+    for(const [label,key] of quotaPeriods(quota)){
+      const detail=node('div','quota-detail'),heading=node('div','quota-heading');
+      const number=node('span','quota-number');
+      number.dataset.period=key;
+      updateQuota(number,quota[key]);
+      const headingLabel=key==='fiveHour'?'5小时额度':label;
+      heading.append(node('span','quota-label',headingLabel+' · 剩余 '),number);
+      const reset=node('div','quota-reset',quotaReset(quota,key));
+      reset.dataset.period=key;
+      detail.append(heading,reset);
+      quotas.append(detail);
+    }
     top.append(main,quotas);body.append(top,node('div','scope-note','额度为账户共享；Token 为本机已记录聊天，按太平洋时间统计，本周从周一 00:00 开始。'+(activity.partial?'部分日志无法读取，累计值可能不完整。':'')));
   }
   const statuses={waiting:'等待本聊天的首次用量记录',compacting:'上下文已压缩，等待新的用量记录',not_found:'未找到本聊天的本机日志',read_error:'暂时无法读取本聊天日志',identity_mismatch:'聊天标识不匹配，已停止显示'};
@@ -143,11 +182,9 @@
     pill.dataset.contextTone=tone;
     pill.textContent=d.percent==null?(d.status==='ready'?'容量未知':'暂无记录'):pc(d.percent);
     globalSummary(d);
-    el('.toggle').title=`上下文已用 ${pc(d.percent)} · 当前窗口已用 ${exact(d.used)} Token · 5小时额度剩余 ${quotaRemaining(d.quota?.fiveHour)}`;
-    if(d.compaction?.remaining!=null)el('.toggle').title+=` · 距自动压缩参考线约 ${exact(d.compaction.remaining)} Token${tone==='red'?'，建议先让 AI 总结':''}`;
     if(d.status!=='ready'){body.append(node('div','status',statuses[d.status]||'等待本聊天数据'));globalDetails(body,d);}
     else{
-      const heading=node('div','titleline');heading.append(node('h2','','使用详情'),node('span','model',(modelNames.get(d.model)??d.model)||'模型未记录'));body.append(heading);
+      const heading=node('div','titleline');heading.append(node('h2','','使用详情'),node('span','model',modelName(d.model)));body.append(heading);
       globalDetails(body,d,true);
       const bar=node('div','bar');bar.setAttribute('role','img');bar.setAttribute('aria-label','上下文占比 '+pc(d.percent));
       if(d.window)for(const r of d.rows||[]){if(!r.tokens)continue;const seg=node('i');seg.style.background=r.color;seg.style.width=Math.max(0,Math.min(100,r.tokens/d.window*100))+'%';bar.append(seg);}body.append(bar);

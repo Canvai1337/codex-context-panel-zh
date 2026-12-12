@@ -23,7 +23,9 @@ export function normalizeQuota(response,now=Date.now()){
   const bucket=buckets&&typeof buckets==='object'?buckets.codex:legacy&&(!legacy.limitId||legacy.limitId==='codex')?legacy:null;
   const windows=[bucket?.primary,bucket?.secondary].filter(Boolean);
   const take=minutes=>{const w=windows.find(w=>w.windowDurationMins===minutes);if(!w)return null;return {usedPercent:percent(w.usedPercent),resetsAt:Number.isSafeInteger(w.resetsAt)&&w.resetsAt>0?w.resetsAt:null,windowDurationMins:minutes};};
-  return {status:bucket?'ready':'unavailable',fiveHour:take(300),weekly:take(10080),fetchedAt:now};
+  const fiveHour=take(300),weekly=take(10080);
+  const ready=[fiveHour,weekly].some(w=>Number.isFinite(w?.usedPercent));
+  return {status:ready?'ready':'unavailable',fiveHour,weekly,fetchedAt:now};
 }
 // A separate, read-only client of Codex's official local app-server protocol.
 // It never starts a turn, reads credential contents, or consumes a reset.
@@ -42,7 +44,7 @@ export class AccountClient {
     child.on('error',()=>{if(this.child===child){this.rejectAll();this.child=null;}});
     child.on('exit',()=>{if(this.child===child){this.rejectAll();this.child=null;}});
     createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{let msg;try{msg=JSON.parse(line);}catch{return;}const p=this.pending.get(msg.id);if(!p)return;clearTimeout(p.timer);this.pending.delete(msg.id);msg.error?p.reject(Error('额度接口未返回数据')):p.resolve(msg.result);});
-    await this.call('initialize',{clientInfo:{name:'codex-context-panel',title:'Codex 中文上下文面板',version:'1.7.1'},capabilities:{optOutNotificationMethods:[]}});
+    await this.call('initialize',{clientInfo:{name:'codex-context-panel',title:'Codex 中文上下文面板',version:'1.8.0'},capabilities:{optOutNotificationMethods:[]}});
     child.stdin.write(JSON.stringify({method:'initialized'})+'\n');
   }
   call(method,params){

@@ -17,6 +17,15 @@ test('quota normalization uses Codex bucket and duration; missing is unknown, ze
  assert.equal(normalizeQuota({limits:{rateLimits:{primary:{usedPercent:9,windowDurationMins:15}}}}).fiveHour,null);
  assert.equal(normalizeQuota(null).status,'unavailable');
 });
+test('a primary weekly window is recognized, missing or invalid windows are unavailable',()=>{
+ const quota=primary=>normalizeQuota({limits:{rateLimitsByLimitId:{codex:{primary,secondary:null}}}});
+ const weekly=quota({windowDurationMins:10080,usedPercent:0,resetsAt:2000000000});
+ assert.equal(weekly.status,'ready');
+ assert.equal(weekly.fiveHour,null);
+ assert.equal(weekly.weekly.usedPercent,0);
+ assert.equal(quota(null).status,'unavailable');
+ assert.equal(quota({windowDurationMins:300,usedPercent:-1}).status,'unavailable');
+});
 test('read-only account client denies reset and turn actions',async()=>{
  const c=new AccountClient('unused');await assert.rejects(c.call('account/rateLimitResetCredit/consume',{}));await assert.rejects(c.call('turn/start',{}));
 });

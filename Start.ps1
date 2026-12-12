@@ -32,9 +32,24 @@ try{
   $package=Get-PanelPackage
   $executable=Join-Path $package.InstallLocation 'app\ChatGPT.exe'
   $applicationProcess=Get-PanelProcess $executable
+  if(-not $NoActivate){Enable-PanelNativeStartup $PSScriptRoot -NoMaintenance}
+  $bridgeConfig=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'bridge-config.json') -Raw -Encoding UTF8|ConvertFrom-Json
+  $portFile=Join-Path $bridgeConfig.userDataDirectory 'DevToolsActivePort'
+  $port=Get-PanelPort $portFile $applicationProcess
+  if($applicationProcess -and -not $port -and $applicationProcess.CommandLine -notmatch '--remote-debugging-port='){
+    $notice='当前窗口启动时没有状态栏接入口。请保存工作并完全退出 Codex，再从开始菜单打开「Codex 上下文面板」。'
+    Write-PanelJson (Join-Path $stateRoot 'launcher-status.json') @{
+      phase='restart-required';ownerPid=$applicationProcess.ProcessId;updatedAt=[DateTime]::UtcNow.ToString('o');message=$notice
+    }
+    if($NoActivate -or $NoMessage){Write-Warning $notice;return}
+    Add-Type -AssemblyName PresentationFramework
+    $answer=[System.Windows.MessageBox]::Show('请先保存工作并从菜单完全退出 Codex。退出后点「确定」重新打开并接入状态栏，或点「取消」稍后处理。','Codex 上下文面板','OKCancel','Information')
+    if($answer -ne 'OK'){return}
+    $applicationProcess=Get-PanelProcess $executable
+    if($applicationProcess -and $applicationProcess.CommandLine -notmatch '--remote-debugging-port='){throw $notice}
+  }
   $coldStart=-not $applicationProcess
   if(-not $NoActivate){
-    Enable-PanelNativeStartup $PSScriptRoot -NoMaintenance
     $manifest=[xml](Get-Content -LiteralPath (Join-Path $package.InstallLocation 'AppxManifest.xml') -Raw)
     $application=@($manifest.Package.Applications.Application)|Where-Object {$_.Executable -match 'ChatGPT\.exe$'}|Select-Object -First 1
     if(-not ('PanelActivation.Launcher' -as [type])){Add-Type -TypeDefinition @"
@@ -50,10 +65,11 @@ namespace PanelActivation {
     $launchArgs=if($coldStart){'--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'}else{''}
     [PanelActivation.Launcher]::Start("$($package.PackageFamilyName)!$($application.Id)",$launchArgs)
   }
-  $bridgeConfig=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'bridge-config.json') -Raw -Encoding UTF8|ConvertFrom-Json
-  $portFile=Join-Path $bridgeConfig.userDataDirectory 'DevToolsActivePort'
-  $port=Get-PanelPort $portFile $applicationProcess
-  if($coldStart -and -not $NoActivate){
+  if(-not $NoActivate){
+    $applicationProcess=Get-PanelProcess $executable
+    $port=Get-PanelPort $portFile $applicationProcess
+  }
+  if(-not $port -and ($applicationProcess -or -not $NoActivate)){
     $timer=[Diagnostics.Stopwatch]::StartNew()
     while(-not $port -and $timer.ElapsedMilliseconds -lt 12000){
       Start-Sleep -Milliseconds 250
@@ -62,6 +78,9 @@ namespace PanelActivation {
     }
   }
   if($port){
+    Write-PanelJson (Join-Path $stateRoot 'launcher-status.json') @{
+      phase='port-ready';ownerPid=$applicationProcess.ProcessId;updatedAt=[DateTime]::UtcNow.ToString('o')
+    }
     $daemon=Join-Path $PSScriptRoot 'service.mjs'
     $daemonArgument='"'+$daemon+'"'
     # Keep rediscovering the port after renderer / application handover.

@@ -9,7 +9,7 @@ import {LocalUsage} from './usage.mjs';
 import {runtimeOptions,ownerAlive,portFromFile,acquireRuntime,writeState,diagnostics,stateDirectory} from './runtime.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const options=runtimeOptions();let port=options.port;
-const VERSION='1.7.1';
+const VERSION='1.8.0';
 const stateDir=stateDirectory();
 const supervised=process.env.CODEX_PANEL_SUPERVISED==='1'&&typeof process.send==='function';
 const lease=supervised?null:await acquireRuntime(stateDir);if(!supervised&&!lease)process.exit(0);
@@ -34,11 +34,12 @@ const compaction=new CompactionReader(store.home,async cwd=>(await getAccount())
 const usage=new LocalUsage();let quota={status:'loading',fiveHour:null,weekly:null,fetchedAt:null},quotaAt=0,usageAt=0,quotaPending=false,usagePending=false;
 function refreshGlobal(){
   const now=Date.now(),expired=[quota.fiveHour,quota.weekly].some(w=>w?.resetsAt&&w.resetsAt*1000<=now);
-  if(!quotaPending&&(!quotaAt||now-quotaAt>=60000||(expired&&now-quotaAt>=10000))){quotaPending=true;quotaAt=now;
+  const retryAfter=expired||quota.status==='unavailable'?15000:60000;
+  if(!quotaPending&&(!quotaAt||now-quotaAt>=retryAfter)){quotaPending=true;quotaAt=now;
     getAccount().then(client=>client?.read()).then(r=>{quota=normalizeQuota(r);}).catch(async error=>{
       quota=normalizeQuota(null);
       if(!stopping)await log('account-quota',error);
-    }).finally(()=>{quotaPending=false;});
+    }).finally(()=>{quotaAt=Date.now();quotaPending=false;});
   }
   if(!usagePending&&(!usageAt||now-usageAt>=10000)){usagePending=true;usageAt=now;usage.refresh().catch(()=>{usage.view={...usage.view,status:'unavailable',todayTokens:null,weekTokens:null};}).finally(()=>{usagePending=false;});}
 }

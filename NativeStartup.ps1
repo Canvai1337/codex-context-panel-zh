@@ -55,7 +55,7 @@ function Set-PanelMaintenance([string]$Root){
 "@
   Register-ScheduledTask -TaskName $taskName -Xml $xml -Force|Out-Null
 }
-function Enable-PanelNativeStartup([string]$Root,[switch]$NoMaintenance){
+function Enable-PanelNativeStartup([string]$Root,[switch]$NoMaintenance,[switch]$ReconnectAfterUpdate){
   $expected=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\CodexContextPanel'))+[IO.Path]::DirectorySeparatorChar
   if(-not ([IO.Path]::GetFullPath($Root)).StartsWith($expected,[StringComparison]::OrdinalIgnoreCase)){throw '原生集成必须安装到当前用户的 Programs\CodexContextPanel 目录；隔离检查请使用 -SkipIntegration'}
   $package=Get-PanelPackage
@@ -80,6 +80,9 @@ function Enable-PanelNativeStartup([string]$Root,[switch]$NoMaintenance){
   }
   if(-not $NoMaintenance){
     try{Set-PanelMaintenance $Root}catch{Write-Warning ('原生入口已启用；自动维护任务未建立：'+$_.Exception.Message+'。应用更新后可运行 NativeStartup.ps1 -Action Repair。')}
+  }elseif($ReconnectAfterUpdate -and $previous -and $previous.packageFullName -ne $package.PackageFullName){
+    # A Store update can restart the desktop app before registration finishes.
+    & (Join-Path $Root 'Start.ps1') -NoMessage -NoActivate
   }
 }
 function Disable-PanelNativeStartup([string]$Root){
@@ -96,5 +99,5 @@ function Disable-PanelNativeStartup([string]$Root){
 if($MyInvocation.InvocationName -ne '.'){
   if($Action -eq 'Status'){$record=Join-Path (Get-PanelStateRoot) 'native-startup.json';if(Test-Path -LiteralPath $record){Get-Content -LiteralPath $record -Raw}else{Write-Output '未启用原生入口'}}
   elseif($Action -eq 'Disable'){Disable-PanelNativeStartup $PanelInstallRoot}
-  else{Enable-PanelNativeStartup $PanelInstallRoot -NoMaintenance:$SkipMaintenance}
+  else{Enable-PanelNativeStartup $PanelInstallRoot -NoMaintenance:$SkipMaintenance -ReconnectAfterUpdate:($Action -eq 'Repair' -and $SkipMaintenance)}
 }

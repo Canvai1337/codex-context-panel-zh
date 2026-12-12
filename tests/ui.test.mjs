@@ -27,9 +27,9 @@ test('inline bar: exact totals, native layout, dark/light, narrow widths, select
   const closed=await geometry();assert.equal(closed.position,'static');assert.equal(closed.parent,true);assert.equal(closed.panel.x,closed.input.x);assert.equal(closed.panel.w,closed.input.w);assert(closed.panel.bottom<=closed.input.y);
   const out=path.resolve(here,'../outputs');await fs.mkdir(out,{recursive:true});await page.screenshot({path:path.join(out,'内嵌栏-收起预览.png')});
   await toggle.click();assert.equal(await body.isVisible(),true);const texts=await body.textContent();assert(texts.includes('分类估算'));assert(texts.includes('未记录'));assert(texts.includes('139,193'));assert(texts.includes('475,000'));assert(texts.includes('335,807'));
-  for(const name of ['sol','astra']){
-   await page.evaluate(d=>window.__BOSS_CONTEXT_PANEL__.update(d),{...demo,model:`gpt-6.2-${name}`});
-   assert.equal(await body.locator('.model').textContent(),`GPT-6.2 ${name[0].toUpperCase()}${name.slice(1)}`);
+  for(const [model,label] of [['gpt-6.2-sol','GPT-6.2 Sol'],['gpt-6.2-astra','GPT-6.2 Astra'],['gpt-6.3-astra','GPT-6.3 Astra'],['custom-model','custom-model']]){
+   await page.evaluate(d=>window.__BOSS_CONTEXT_PANEL__.update(d),{...demo,model});
+   assert.equal(await body.locator('.model').textContent(),label);
   }
   await page.evaluate(d=>window.__BOSS_CONTEXT_PANEL__.update(d),demo);
   assert.equal(await body.locator('details,.foot,.meta').count(),0);assert(!texts.includes('数据说明'));assert(!texts.includes('聊天 '+ID.slice(0,8)));assert(!texts.includes('对话结束后更新'));
@@ -83,6 +83,32 @@ test('inline bar: exact totals, native layout, dark/light, narrow widths, select
   await page.addScriptTag({content:widget});assert.equal(await page.locator('#boss-context-panel').count(),1);
   await page.clock.fastForward(16000);assert((await panel.locator('.pill').textContent()).includes('29.3%'));assert((await toggle.getAttribute('title')).includes('连接已断开'));await page.evaluate(d=>window.__BOSS_CONTEXT_PANEL__.update(d),demo);assert((await panel.locator('.pill').textContent()).includes('29.3%'));
   await page.evaluate(()=>window.__BOSS_CONTEXT_PANEL__.dispose());assert.equal(await page.locator('#boss-context-panel').count(),0);
+ }finally{await browser.close();}
+});
+test('weekly-only accounts use the same period in summary, tooltip and details',async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:700}});
+  await page.setContent(fixtureHTML());
+  await page.addScriptTag({content:widget});
+  const panel=page.locator('#boss-context-panel');
+  const toggle=panel.locator('.toggle');
+  const weekly={...demo.quota,fiveHour:null,weekly:{...demo.quota.weekly,usedPercent:0}};
+  const update=quota=>page.evaluate(d=>window.__BOSS_CONTEXT_PANEL__.update(d),{...demo,quota});
+  await update(weekly);
+  assert.equal(await panel.locator('.quick').textContent(),'周额度剩余100.0%');
+  assert.match(await toggle.getAttribute('title'),/周额度剩余 100.0%/);
+  await toggle.click();
+  assert.equal(await panel.locator('.quota-number').count(),1);
+  assert.equal(await panel.locator('.quota-number').getAttribute('data-period'),'weekly');
+  assert.match(await panel.locator('.quota-reset').textContent(),/重置/);
+  await update({...weekly,weekly:{usedPercent:100}});
+  assert.equal(await panel.locator('.quota-pill').textContent(),'0.0%');
+  await update({...weekly,weekly:{usedPercent:42,resetsAt:1}});
+  assert.equal(await panel.locator('.quick').textContent(),'周额度剩余待刷新');
+  await update(demo.quota);
+  assert.equal(await panel.locator('.quick').textContent(),'5小时剩余73.0%');
+  assert.equal(await panel.locator('.quota-number').count(),2);
  }finally{await browser.close();}
 });
 test('cached switching is synchronous; a running turn freezes every visible metric',async()=>{
