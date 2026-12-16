@@ -41,7 +41,7 @@ try{
     Write-PanelJson (Join-Path $stateRoot 'launcher-status.json') @{
       phase='restart-required';ownerPid=$applicationProcess.ProcessId;updatedAt=[DateTime]::UtcNow.ToString('o');message=$notice
     }
-    if($NoActivate -or $NoMessage){Write-Warning $notice;return}
+    if($NoActivate -or $NoMessage){Write-Warning $notice;return $applicationProcess.ProcessId}
     Add-Type -AssemblyName PresentationFramework
     $answer=[System.Windows.MessageBox]::Show('请先保存工作并从菜单完全退出 Codex。退出后点「确定」重新打开并接入状态栏，或点「取消」稍后处理。','Codex 上下文面板','OKCancel','Information')
     if($answer -ne 'OK'){return}

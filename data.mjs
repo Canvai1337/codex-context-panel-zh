@@ -40,6 +40,16 @@ export class SessionScanner {
     this.seenMeta=false;this.identity=null;this.pendingModel=false;
     this.turnActive=false;this.committed=null;this.cwd=null;
   }
+  // A fork can replay session_meta from its parent after its own header.
+  // The first header in each physical file owns that file.
+  async continueWith(file) {
+    this.file=file;
+    this.offset=0;
+    this.carry=Buffer.alloc(0);
+    this.identity=null;
+    this.seenMeta=false;
+    await this.refresh();
+  }
   response(p) {
     if(p.type==='message') {
       const text=Array.isArray(p.content)?p.content.filter(x=>typeof x?.text==='string').map(x=>x.text).join('\n'):serial(p.content);
@@ -74,6 +84,7 @@ export class SessionScanner {
       this.turnActive=false;this.committed=this.liveReport(this.sessionId);return;
     }
     if(o.type==='session_meta') {
+      if(this.seenMeta)return;
       this.sessionId=String(p.id||p.session_id||'').toLowerCase();this.seenMeta=true;
       this.cwd=typeof p.cwd==='string'&&path.isAbsolute(p.cwd)?p.cwd:null;
       this.base=splitInstructions(p.base_instructions?.text||'');
@@ -164,13 +175,32 @@ export class SessionStore {
     this.indexing=this.scanIndex();try{await this.indexing;}finally{this.indexing=null;}
   }
   async scanIndex(){
-    const index=new Map();
-    for(const folder of ['sessions','archived_sessions']) {
-      const root=path.join(this.home,folder);let files=[];try{files=await fs.readdir(root,{recursive:true});}catch{}
-      for(const file of files){if(!file.endsWith('.jsonl'))continue;const id=file.match(/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1]?.toLowerCase();if(!id)continue;
-        if(!index.has(id))index.set(id,path.join(root,file));}
+    const groups=new Map();
+    for(const folder of ['sessions','archived_sessions']){
+      const root=path.join(this.home,folder);
+      let files;
+      try{files=await fs.readdir(root,{recursive:true});}catch{continue;}
+      for(const file of files){
+        const name=path.basename(file);
+        if(!name.endsWith('.jsonl'))continue;
+        // rollout-<time>-<thread UUID>[_<segment UUID>].jsonl
+        const parts=name.slice(0,-6).split('_');
+        if(parts.length>2 || (parts.length===2 && !UUID.test(parts[1])))continue;
+        const id=parts[0].slice(-36).toLowerCase();
+        if(!UUID.test(id))continue;
+        if(!groups.has(id))groups.set(id,new Map());
+        const group=groups.get(id);
+        if(!group.has(name))group.set(name,path.join(root,file));
+      }
     }
-    this.index=index;this.indexAt=Date.now();
+    const index=new Map();
+    for(const [id,group] of groups){
+      // Use the rollout timestamp, not the last-write time of a copied archive.
+      const files=[...group.keys()].sort().map(name=>group.get(name));
+      index.set(id,files);
+    }
+    this.index=index;
+    this.indexAt=Date.now();
   }
   async get(id){
     if(!UUID.test(id||''))return {status:'no_thread',threadId:null};id=id.toLowerCase();
@@ -178,17 +208,54 @@ export class SessionStore {
     const work=this.read(id);this.pending.set(id,work);try{return await work;}finally{this.pending.delete(id);}
   }
   async read(id){
-    if(!this.indexAt||(!this.index.has(id)&&Date.now()-this.indexAt>5000))await this.reindex();
-    const file=this.index.get(id);if(!file)return {status:'not_found',threadId:id};
-    let stamp;try{const stat=await fs.stat(file);stamp=[file,stat.dev,stat.ino,stat.size,stat.mtimeMs].join(':');if(this.stamps.get(id)===stamp&&this.reports.has(id))return this.reports.get(id);}catch{return this.reports.get(id)||{status:'read_error',threadId:id};}
-    let scanner=this.scanners.get(id);if(!scanner||scanner.file!==file){scanner=new SessionScanner(file);this.scanners.set(id,scanner);}
-    // Only retain counters for a bounded set of recently viewed sessions.
-    this.scanners.delete(id);this.scanners.set(id,scanner);if(this.scanners.size>12)this.scanners.delete(this.scanners.keys().next().value);
-    try{await scanner.refresh();const report=scanner.report(id);this.reports.delete(id);this.reports.set(id,report);this.stamps.set(id,stamp);if(this.reports.size>256){const oldest=this.reports.keys().next().value;this.reports.delete(oldest);this.stamps.delete(oldest);}return report;}catch{return this.reports.get(id)||{status:'read_error',threadId:id};}
+    if(!this.indexAt||Date.now()-this.indexAt>5000)await this.reindex();
+    const files=this.index.get(id);
+    if(!files)return {status:'not_found',threadId:id};
+    const previous=this.reports.get(id);
+    try{
+      const stats=await Promise.all(files.map(file=>fs.stat(file)));
+      const stamps=stats.map((stat,i)=>[files[i],stat.dev,stat.ino,stat.size,stat.mtimeMs].join(':'));
+      const stamp=stamps.join('|');
+      if(previous&&this.stamps.get(id)===stamp)return previous;
+
+      // Rebuild the history once when the chain changes. Ordinary appends
+      // continue from the final file's cursor, keeping the previous turn intact.
+      const prefix=stamps.slice(0,-1).join('|');
+      const file=files.at(-1);
+      let scanner=this.scanners.get(id);
+      if(!scanner||scanner.file!==file||scanner.prefix!==prefix||
+         scanner.identity!==stats.at(-1).dev+':'+stats.at(-1).ino||stats.at(-1).size<scanner.offset){
+        scanner=new SessionScanner(files[0]);
+        scanner.prefix=prefix;
+        for(const part of files){
+          await scanner.continueWith(part);
+          if(!scanner.seenMeta)return previous||{status:'waiting',threadId:id};
+          if(scanner.sessionId!==id)return {status:'identity_mismatch',threadId:id};
+        }
+      }else{
+        await scanner.refresh();
+      }
+      const report=scanner.report(id);
+      this.scanners.delete(id);
+      this.scanners.set(id,scanner);
+      if(this.scanners.size>12)this.scanners.delete(this.scanners.keys().next().value);
+      this.reports.delete(id);
+      this.reports.set(id,report);
+      this.stamps.set(id,stamp);
+      if(this.reports.size>256){
+        const oldest=this.reports.keys().next().value;
+        this.reports.delete(oldest);
+        this.stamps.delete(oldest);
+      }
+      return report;
+    }catch{
+      this.scanners.delete(id);
+      return previous||{status:'read_error',threadId:id};
+    }
   }
   async prewarm(limit=128){
     if(!this.indexAt||Date.now()-this.indexAt>10000)await this.reindex();
-    const files=await Promise.all([...this.index].map(async([id,file])=>{try{return {id,mtime:(await fs.stat(file)).mtimeMs};}catch{return null;}}));
+    const files=await Promise.all([...this.index].map(async([id,parts])=>{try{return {id,mtime:(await fs.stat(parts.at(-1))).mtimeMs};}catch{return null;}}));
     const recent=files.filter(Boolean).sort((a,b)=>b.mtime-a.mtime).slice(0,limit);
     // Yield between sessions so a newly selected thread never queues behind warmup.
     for(const {id}of recent){await this.get(id);await new Promise(resolve=>setTimeout(resolve,0));}

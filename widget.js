@@ -1,5 +1,5 @@
 (() => {
-  const KEY='__BOSS_CONTEXT_PANEL__',ID='boss-context-panel',VERSION='1.8.0',STORE='boss-context-panel-ui-v2';
+  const KEY='__BOSS_CONTEXT_PANEL__',ID='boss-context-panel',VERSION='1.8.3',STORE='boss-context-panel-ui-v2';
   function modelName(id){
     if(!id)return '模型未记录';
     const match=/^gpt-(\d+(?:\.\d+)?)-(sol|astra|terra|luna)$/i.exec(id);

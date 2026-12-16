@@ -85,3 +85,43 @@ test('a model change waits for the new model usage instead of reusing old capaci
  assert.equal(scanner.report(ID).percent,10);
  assert.equal(scanner.report(ID).remaining,207000);
 });
+
+test('rotated rollouts follow the thread, preserve the previous turn and resume incremental reads',async t=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ctx-rotation-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const sessions=path.join(dir,'sessions');
+ await fs.mkdir(sessions);
+ const base=path.join(sessions,`rollout-2026-12-15T01-00-00-${ID}.jsonl`);
+ const next=path.join(sessions,`rollout-2026-12-15T02-00-00-${ID}_${ID2}.jsonl`);
+ const header=record('session_meta',{id:ID});
+ await fs.writeFile(base,header+usage(750));
+ const store=new SessionStore(dir);
+ assert.equal((await store.get(ID)).used,750);
+ await fs.writeFile(next,header+record('event_msg',{type:'task_started'})+record('compacted',{message:'summary'})+usage(350));
+ await fs.utimes(base,new Date(),new Date(Date.now()+60000));
+ await store.reindex();
+ const active=await store.get(ID);
+ assert.equal(active.turnActive,true);
+ assert.equal(active.used,750);
+ assert.equal((await store.get(ID2)).status,'not_found');
+ await fs.appendFile(next,record('event_msg',{type:'task_complete'}));
+ const report=await store.get(ID);
+ assert.equal(report.used,350);
+ assert.equal(report.remaining,650);
+ assert.equal(report.compactions,1);
+ const scanner=store.scanners.get(ID);
+ await fs.appendFile(next,usage(410));
+ assert.equal((await store.get(ID)).used,410);
+ assert.equal(store.scanners.get(ID),scanner);
+ await fs.writeFile(next,record('session_meta',{id:ID2})+usage(55));
+ assert.equal((await store.get(ID)).status,'identity_mismatch');
+});
+
+test('a fork retains its own identity when the parent metadata is replayed',()=>{
+ const scanner=new SessionScanner('unused');
+ scanner.ingest({type:'session_meta',payload:{id:ID2,forked_from_id:ID}});
+ scanner.ingest({type:'session_meta',payload:{id:ID}});
+ scanner.ingest(JSON.parse(usage(330)));
+ assert.equal(scanner.report(ID2).used,330);
+ assert.equal(scanner.report(ID).status,'identity_mismatch');
+});

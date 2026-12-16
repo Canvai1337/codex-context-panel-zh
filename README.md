@@ -2,7 +2,7 @@
 
 在 Windows 版 Codex 输入框上方显示上下文用量、已用 Token、账户剩余额度和本机今日／本周 Token。
 
-**非官方社区小工具，与 OpenAI 无隶属关系。当前版本：1.8.0。**
+**非官方社区小工具，与 OpenAI 无隶属关系。当前版本：1.8.3。**
 
 ![收起状态栏，模拟数据](assets/collapsed.png)
 
@@ -29,7 +29,7 @@
 适用于 **Windows 10/11 x64、Windows Store 版 Codex 和 Node.js 22+**。原生启动桥使用 Windows 自带的 .NET Framework 4.x。当前已在维护者本机的 Store 版 Codex 验证；ARM64、非 Store 安装、macOS、Linux 和终端状态栏不在此模式的支持范围内。
 
 1. 安装 [Node.js](https://nodejs.org/)，确认 PowerShell 中能运行 `node --version`，并登录 Codex 桌面版。
-2. 在 [Releases](https://github.com/Canvai1337/codex-context-panel-zh/releases) 下载 `codex-context-panel-zh-v1.8.0-windows.zip`，解压到任意文件夹。
+2. 在 [Releases](https://github.com/Canvai1337/codex-context-panel-zh/releases) 下载 `codex-context-panel-zh-v1.8.3-windows.zip`，解压到任意文件夹。
 3. 在解压后的文件夹打开 PowerShell，运行：
 
    ```powershell
@@ -40,7 +40,7 @@
 
 安装器通过 Windows 包级调试接口注册启动桥，不再接管原快捷方式。由 1.5.x 升级时，会将此前接管的链接按备份恢复为原始文件。维护任务会修复启动注册。应用更新后，若 Codex 已运行且接入口可用，面板会尝试重新连接。
 
-安装目录：`%LOCALAPPDATA%\Programs\CodexContextPanel\1.8.0`。不需要管理员权限。安装和运行无需 `npm install`；源码安装会用 Windows 自带的 C# 编译器构建启动桥，发布 ZIP 已包含编译文件。隔离安装检查可使用 `-SkipIntegration`，该选项不注册系统配置，也不操作快捷方式。
+安装目录：`%LOCALAPPDATA%\Programs\CodexContextPanel\1.8.3`。不需要管理员权限。安装和运行无需 `npm install`；源码安装会用 Windows 自带的 C# 编译器构建启动桥，发布 ZIP 已包含编译文件。隔离安装检查可使用 `-SkipIntegration`，该选项不注册系统配置，也不操作快捷方式。
 
 ## 数据说明与隐私
 
@@ -59,7 +59,7 @@
 在 PowerShell 中运行，然后正常重启 Codex：
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\CodexContextPanel\1.8.0\Uninstall.ps1"
+& "$env:LOCALAPPDATA\Programs\CodexContextPanel\1.8.3\Uninstall.ps1"
 ```
 
 如需一并删除面板诊断文件，在命令末尾加 `-RemoveSettings`。卸载只停止本面板及其只读 app-server，不停止 Codex 应用或其他聊天。
@@ -74,7 +74,7 @@
 
 **额度显示“—”或“待刷新”**：检查 Codex 登录和网络状态，等待下一次额度查询。持续失败时，可在 `daemon-error.log` 中查看 `account-quota` 记录。
 
-**面板没有出现**：确认正在查看本机聊天。1.8.0 会自动恢复崩溃或失去心跳的后台；可等待约 30～40 秒。若仍未出现，检查 `%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\CodexContextPanel` 的 `startup-error.log`、`daemon-error.log`、`service-error.log`、`service-status.json` 与 `status.json`。反馈问题时请先删除日志中的个人路径、聊天内容和账户信息。
+**面板没有出现**：确认正在查看本机聊天。1.8.3 会自动恢复崩溃或失去心跳的后台；可等待约 30～40 秒。若仍未出现，检查 `%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\CodexContextPanel` 的 `startup-error.log`、`daemon-error.log`、`service-error.log`、`service-status.json` 与 `status.json`。反馈问题时请先删除日志中的个人路径、聊天内容和账户信息。
 
 ## 开发与验证
 

@@ -29,14 +29,45 @@ function Invoke-PanelBridge([string]$Helper,[string]$Operation,[string]$Package)
   if(-not $process.WaitForExit(10000)){throw '包级启动配置超时'}
   if($process.ExitCode -ne 0){throw "包级启动配置失败，退出码：$($process.ExitCode)"}
 }
+function Get-PanelConnectionState($ApplicationProcess,$Status,[DateTime]$NowUtc){
+  if(-not $ApplicationProcess){return 'not-running'}
+  if($Status -and $Status.ownerPid -eq $ApplicationProcess.ProcessId -and $Status.phase -eq 'connected' -and $Status.windows -gt 0){
+    try{
+      $age=($NowUtc-([DateTimeOffset]$Status.updatedAt).UtcDateTime).TotalSeconds
+      if($age -ge 0 -and $age -le 30){return 'connected'}
+    }catch{}
+  }
+  if($ApplicationProcess.CommandLine -notmatch '--remote-debugging-port='){return 'restart-required'}
+  return 'waiting'
+}
+function Get-PanelStartupStatus {
+  $stateDir=Get-PanelStateRoot
+  $record=Join-Path $stateDir 'native-startup.json'
+  if(-not (Test-Path -LiteralPath $record)){return '未启用原生入口'}
+  $registration=Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json
+  $package=Get-PanelPackage
+  $executable=Join-Path $package.InstallLocation 'app\ChatGPT.exe'
+  $app=Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe'" |
+    Where-Object {$_.ExecutablePath -eq $executable -and $_.CommandLine -notmatch '--type='} |
+    Sort-Object CreationDate | Select-Object -First 1
+  $status=$null
+  try{$status=Get-Content -LiteralPath (Join-Path $stateDir 'status.json') -Raw -Encoding UTF8 | ConvertFrom-Json}catch{}
+  $registration | Add-Member -NotePropertyName packageMatches -NotePropertyValue ($registration.packageFullName -eq $package.PackageFullName)
+  $registration | Add-Member -NotePropertyName connection -NotePropertyValue (Get-PanelConnectionState $app $status ([DateTime]::UtcNow))
+  $registration | ConvertTo-Json -Depth 6
+}
 function Set-PanelMaintenance([string]$Root){
   $taskName='CodexContextPanel-RepairStartup'
   $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
   $user=$identity.User.Value
   $arguments='-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $Root 'NativeStartup.ps1')+'" -Action Repair -InstallRoot "'+$Root+'" -SkipMaintenance'
-  # Wait for package registration to succeed, rather than responding to staging
-  # or removal. The launcher independently repairs before a requested launch.
-  $subscription='<QueryList><Query Id="0" Path="Microsoft-Windows-AppXDeploymentServer/Operational"><Select Path="Microsoft-Windows-AppXDeploymentServer/Operational">*[System[EventID=400] and EventData[Data[@Name="DeploymentOperation"]="6"]]</Select></Query></QueryList>'
+  # Store updates can finish as Add (1) without emitting Register (6).
+  # Match the named app so staging and unrelated deployments do not trigger repair.
+  $channel='Microsoft-Windows-AppXDeploymentServer/Operational'
+  $operations='(Data[@Name="DeploymentOperation"]="1" or Data[@Name="DeploymentOperation"]="6")'
+  $applications='(Data[@Name="PackageDisplayName"]="ChatGPT" or Data[@Name="PackageDisplayName"]="Codex")'
+  $filter="*[System[EventID=400] and EventData[$operations and $applications]]"
+  $subscription='<QueryList><Query Id="0" Path="'+$channel+'"><Select Path="'+$channel+'">'+$filter+'</Select></Query></QueryList>'
   $query=[Security.SecurityElement]::Escape($subscription)
   $command=[Security.SecurityElement]::Escape((Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'))
   $argumentXml=[Security.SecurityElement]::Escape($arguments)
@@ -82,7 +113,16 @@ function Enable-PanelNativeStartup([string]$Root,[switch]$NoMaintenance,[switch]
     try{Set-PanelMaintenance $Root}catch{Write-Warning ('原生入口已启用；自动维护任务未建立：'+$_.Exception.Message+'。应用更新后可运行 NativeStartup.ps1 -Action Repair。')}
   }elseif($ReconnectAfterUpdate -and $previous -and $previous.packageFullName -ne $package.PackageFullName){
     # A Store update can restart the desktop app before registration finishes.
-    & (Join-Path $Root 'Start.ps1') -NoMessage -NoActivate
+    $restartOwner=& (Join-Path $Root 'Start.ps1') -NoMessage -NoActivate
+    # Keep the launcher available while the reminder is visible.
+    if($restartOwner){
+      Start-Sleep -Seconds 2
+      $current=Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$restartOwner)"
+      if($current -and $current.ExecutablePath -eq $executable -and $current.CommandLine -notmatch '--remote-debugging-port='){
+        $shell=New-Object -ComObject WScript.Shell
+        [void]$shell.Popup('Codex 更新后，当前窗口需要重开才能显示上下文面板。请保存工作，完全退出后从开始菜单打开「Codex 上下文面板」。',12,'Codex 上下文面板',64)
+      }
+    }
   }
 }
 function Disable-PanelNativeStartup([string]$Root){
@@ -97,7 +137,7 @@ function Disable-PanelNativeStartup([string]$Root){
   Remove-Item -LiteralPath $recordPath -Force
 }
 if($MyInvocation.InvocationName -ne '.'){
-  if($Action -eq 'Status'){$record=Join-Path (Get-PanelStateRoot) 'native-startup.json';if(Test-Path -LiteralPath $record){Get-Content -LiteralPath $record -Raw}else{Write-Output '未启用原生入口'}}
+  if($Action -eq 'Status'){Get-PanelStartupStatus}
   elseif($Action -eq 'Disable'){Disable-PanelNativeStartup $PanelInstallRoot}
   else{Enable-PanelNativeStartup $PanelInstallRoot -NoMaintenance:$SkipMaintenance -ReconnectAfterUpdate:($Action -eq 'Repair' -and $SkipMaintenance)}
 }
